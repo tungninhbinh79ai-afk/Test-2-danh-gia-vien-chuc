@@ -7,33 +7,64 @@ function getOrCreateFolder(parent, name) {
   return parent.createFolder(name);
 }
 
+function readCloudDb(root) {
+  const files = root.getFilesByName(DB_FILE_NAME);
+  if (!files.hasNext()) return null;
+  try {
+    return JSON.parse(files.next().getBlob().getDataAsString("UTF-8"));
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeCloudDb(root, dbObj) {
+  const files = root.getFilesByName(DB_FILE_NAME);
+  const text = JSON.stringify(dbObj);
+  if (files.hasNext()) {
+    files.next().setContent(text);
+  } else {
+    root.createFile(DB_FILE_NAME, text, MimeType.PLAIN_TEXT);
+  }
+}
+
 function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || "pull";
   if (action === "pull") {
     const root = DriveApp.getFolderById(ROOT_FOLDER_ID);
-    const files = root.getFilesByName(DB_FILE_NAME);
-    if (!files.hasNext()) {
-      return jsonOut({ ok: true, payload: null });
-    }
-    const content = files.next().getBlob().getDataAsString("UTF-8");
-    return jsonOut({ ok: true, payload: JSON.parse(content) });
+    const db = readCloudDb(root);
+    return jsonOut({ ok: true, payload: db });
   }
   return jsonOut({ ok: false, error: "Unsupported action" });
 }
 
 function doPost(e) {
+  const lock = LockService.getScriptLock();
   try {
+    lock.waitLock(15000);
     const body = JSON.parse(e.postData.contents);
     const root = DriveApp.getFolderById(ROOT_FOLDER_ID);
 
-    if (body.action === "push") {
-      const files = root.getFilesByName(DB_FILE_NAME);
-      const text = JSON.stringify(body.payload);
-      if (files.hasNext()) {
-        files.next().setContent(text);
-      } else {
-        root.createFile(DB_FILE_NAME, text, MimeType.PLAIN_TEXT);
+    if (body.action === "saveUser" && body.email) {
+      let db = readCloudDb(root) || { accounts: {}, pwResetRequests: [], yearData: {} };
+      if (!db.accounts) db.accounts = {};
+      if (!db.yearData) db.yearData = {};
+
+      if (body.account) {
+        db.accounts[body.email] = body.account;
       }
+      if (body.records) {
+        Object.keys(body.records).forEach(function(y) {
+          if (!db.yearData[y]) db.yearData[y] = { year: y, isTransition: y === "2026-2027", htxs25: false, staff: [], records: {} };
+          if (!db.yearData[y].records) db.yearData[y].records = {};
+          db.yearData[y].records[body.email] = body.records[y];
+        });
+      }
+      writeCloudDb(root, db);
+      return jsonOut({ ok: true });
+    }
+
+    if (body.action === "push" && body.payload) {
+      writeCloudDb(root, body.payload);
       return jsonOut({ ok: true });
     }
 
@@ -50,6 +81,8 @@ function doPost(e) {
     return jsonOut({ ok: false, error: "Unknown action" });
   } catch (err) {
     return jsonOut({ ok: false, error: String(err) });
+  } finally {
+    lock.releaseLock();
   }
 }
 

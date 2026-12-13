@@ -368,6 +368,8 @@
   "use strict";
 
   const DEFAULT_PW = "Nguyendu1976@";
+  // DÁN URL GOOGLE APPS SCRIPT (/exec) VÀO ĐÂY TRƯỚC KHI ĐẨY LÊN GITHUB/VERCEL (hoặc dùng nút Tải index.html trong mục Google Drive của Admin):
+  const DEFAULT_CLOUD_SCRIPT_URL = "";
   const DRIVE_ROOT_FOLDER_ID = "1g91kHJIkdaYFfKFzjd_pC6JZxlqnbRGM";
   const DRIVE_ROOT_FOLDER_NAME = "Minh-chung-danh-gia-vien-chuc";
   const PRESET_YEARS = ["2026-2027", "2027-2028", "2028-2029", "2029-2030", "2030-2031"];
@@ -455,7 +457,7 @@
       activeQuarter: "Q2",
       activeTab: "partA",
       targetEmail: null,
-      cloudScriptUrl: "",
+      cloudScriptUrl: new URLSearchParams(window.location.search).get("gas") || DEFAULT_CLOUD_SCRIPT_URL,
       accounts,
       pwResetRequests: [],
       yearData
@@ -535,8 +537,13 @@
       const hh = String(now.getHours()).padStart(2, "0");
       const mm = String(now.getMinutes()).padStart(2, "0");
       const el = document.getElementById("hdr-save-status");
-      if (el) el.textContent = `Đã lưu (${hh}:${mm})`;
+      if (el) el.textContent = `Đã lưu (${hh}:${mm})${state.cloudScriptUrl ? " ☁" : ""}`;
     };
+    const syncEmail = state.targetEmail || authEmail;
+    if (syncEmail && state.cloudScriptUrl) {
+      if (immediate) syncSaveUserToCloud(syncEmail);
+      else scheduleUserCloudSync(syncEmail);
+    }
     if (immediate) { clearTimeout(saveTimer); doSave(); }
     else { clearTimeout(saveTimer); saveTimer = setTimeout(doSave, 250); }
   }
@@ -551,6 +558,9 @@
       accounts: { ...def.accounts, ...(s.accounts || {}) },
       yearData: { ...def.yearData, ...(s.yearData || {}) }
     };
+    const paramGas = new URLSearchParams(window.location.search).get("gas");
+    if (paramGas) state.cloudScriptUrl = paramGas;
+    else if (!state.cloudScriptUrl && DEFAULT_CLOUD_SCRIPT_URL) state.cloudScriptUrl = DEFAULT_CLOUD_SCRIPT_URL;
     if (loaded.authEmail && state.accounts[loaded.authEmail]) {
       authEmail = loaded.authEmail;
     }
@@ -574,10 +584,23 @@
   }
 
   // ====== CLOUD SYNC VIA GOOGLE APPS SCRIPT (DRIVE) ======
+  function updateCloudStatusBadge() {
+    const el = document.getElementById("cloud-status-login");
+    if (!el) return;
+    if (state.cloudScriptUrl) {
+      el.textContent = "☁ Đồng bộ đa thiết bị (Drive)";
+      el.className = "text-emerald-700 font-semibold";
+    } else {
+      el.textContent = "⚠ Cục bộ (chưa gắn URL Drive)";
+      el.className = "text-amber-700 font-semibold";
+    }
+  }
+
   async function syncPullFromCloud() {
     if (!state.cloudScriptUrl) return false;
     try {
-      const res = await fetch(`${state.cloudScriptUrl}?action=pull`, { method: "GET" });
+      const sep = state.cloudScriptUrl.includes("?") ? "&" : "?";
+      const res = await fetch(`${state.cloudScriptUrl}${sep}action=pull&t=${Date.now()}`, { method: "GET" });
       const data = await res.json();
       if (data && data.ok && data.payload) {
         mergeHydratedState({ authEmail, state: data.payload });
@@ -586,6 +609,38 @@
       }
     } catch (e) {}
     return false;
+  }
+
+  async function syncSaveUserToCloud(email) {
+    if (!state.cloudScriptUrl || !email) return false;
+    try {
+      const compact = buildCompactState(state);
+      const userRecords = {};
+      Object.keys(compact.yearData || {}).forEach(y => {
+        if (compact.yearData[y].records && compact.yearData[y].records[email]) {
+          userRecords[y] = compact.yearData[y].records[email];
+        }
+      });
+      const res = await fetch(state.cloudScriptUrl, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({
+          action: "saveUser",
+          email,
+          account: compact.accounts[email] || null,
+          records: userRecords
+        })
+      });
+      const data = await res.json();
+      return !!(data && data.ok);
+    } catch (e) { return false; }
+  }
+
+  let cloudSaveTimer = null;
+  function scheduleUserCloudSync(email) {
+    if (!state.cloudScriptUrl || !email) return;
+    clearTimeout(cloudSaveTimer);
+    cloudSaveTimer = setTimeout(() => { syncSaveUserToCloud(email); }, 800);
   }
 
   async function syncPushToCloud() {
@@ -823,7 +878,7 @@
             if (st) st.name = newName;
           });
           persistAll(true);
-          syncPushToCloud();
+          syncSaveUserToCloud(acc.email);
           close();
           enterApp();
           toast("Đã cập nhật tên và mật khẩu mới thành công!", "success");
@@ -855,7 +910,16 @@
     const email = document.getElementById("login-email").value.trim().toLowerCase();
     const pw = document.getElementById("login-password").value;
     const errBox = document.getElementById("login-error");
+    const submitBtn = e.target.querySelector('button[type="submit"]');
     errBox.classList.add("hidden");
+
+    if (state.cloudScriptUrl) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Đang đồng bộ tài khoản từ Google Drive...";
+      await syncPullFromCloud();
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Đăng nhập hệ thống";
+    }
 
     const acc = state.accounts[email];
     if (!acc) {
@@ -1747,7 +1811,9 @@
         <div class="flex flex-wrap gap-2">
           <button type="button" id="btn-pull-cloud" class="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-bold">Tải đồng bộ từ Drive</button>
           <button type="button" id="btn-push-cloud" class="px-3 py-1.5 rounded-lg bg-orange-600 text-white font-bold">Đẩy dữ liệu lên Drive</button>
+          ${u.role === "ADMIN" ? `<button type="button" id="btn-download-configured-html" class="px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold">Tải index.html đã gắn URL (đẩy GitHub)</button>` : ""}
         </div>
+        <p class="text-[11px] text-slate-500">Lưu ý: Để mọi trình duyệt và thiết bị mới tự động nhận diện mật khẩu đã đổi khi đăng nhập, Admin cần dán URL <code>/exec</code> vào đây rồi bấm <b>Tải index.html đã gắn URL</b> để cập nhật lên GitHub/Vercel.</p>
       </div>`,
       [{
         text: u.role === "ADMIN" ? "Lưu cấu hình" : "Đóng",
@@ -1767,9 +1833,31 @@
       if (ok) renderAllTabs();
     });
     document.getElementById("btn-push-cloud").addEventListener("click", async () => {
+      const urlVal = document.getElementById("gas-url-input").value.trim();
+      if (urlVal) state.cloudScriptUrl = urlVal;
       const ok = await syncPushToCloud();
       toast(ok ? "Đã đẩy dữ liệu lên Google Drive!" : "Chưa cấu hình hoặc không kết nối được Apps Script URL.", ok ? "success" : "warn");
     });
+    const dlBtn = document.getElementById("btn-download-configured-html");
+    if (dlBtn) {
+      dlBtn.addEventListener("click", async () => {
+        const urlVal = document.getElementById("gas-url-input").value.trim();
+        if (!urlVal) { toast("Vui lòng dán URL Apps Script (/exec) trước khi tải.", "warn"); return; }
+        state.cloudScriptUrl = urlVal;
+        persistAll(true);
+        try {
+          const r = await fetch(window.location.href);
+          const rawHtml = await r.text();
+          if (rawHtml.includes("DEFAULT_CLOUD_SCRIPT_URL")) {
+            const patchedHtml = rawHtml.replace(/const DEFAULT_CLOUD_SCRIPT_URL = "[^"]*";/, `const DEFAULT_CLOUD_SCRIPT_URL = "${urlVal.replace(/"/g, '\"')}";`);
+            downloadBlob("index.html", patchedHtml, "text/html;charset=utf-8;");
+            toast("Đã tải index.html gắn sẵn URL Drive! Hãy đẩy tệp này lên GitHub/Vercel.", "success");
+            return;
+          }
+        } catch (e) {}
+        toast("Hãy mở tệp index.html và dán URL vào dòng DEFAULT_CLOUD_SCRIPT_URL trước khi đẩy GitHub.", "info");
+      });
+    }
   });
 
   document.getElementById("btn-logout").addEventListener("click", () => {
@@ -1936,6 +2024,10 @@
   (async function init() {
     document.getElementById("login-realtime-year").textContent = getRealtimeSchoolYear();
     await hydrateAll();
+    updateCloudStatusBadge();
+    if (state.cloudScriptUrl) {
+      await syncPullFromCloud();
+    }
     if (authEmail && state.accounts[authEmail]) {
       enterApp();
     }
