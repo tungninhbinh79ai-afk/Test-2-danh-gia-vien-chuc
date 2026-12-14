@@ -145,6 +145,10 @@
           Cấp lại MK
           <span id="pw-req-dot" class="hidden -top-1 -right-1 absolute w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
         </button>
+        <label id="lbl-top-import-asg" class="hidden px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer shadow-sm" title="Tải file Excel/CSV phân công nhiệm vụ cho tất cả viên chức">
+          📥 Tải file Phân công (Toàn trường/Tổ)
+          <input id="input-import-asg-top" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
+        </label>
         <button id="btn-guide-app" type="button" class="px-2.5 py-1.5 rounded-xl border border-orange-300 bg-orange-50 hover:bg-orange-100 text-xs font-bold text-orange-800">📖 Hướng dẫn</button>
         <button id="btn-drive-sync" type="button" class="px-2.5 py-1.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-xs font-semibold text-blue-800">Google Drive</button>
         <button id="btn-logout" type="button" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold">Thoát</button>
@@ -198,6 +202,11 @@
         <p id="kpi-rank-year" class="text-[11px] font-semibold text-blue-100">Chưa đủ dữ liệu</p>
       </div>
     </div>
+  </div>
+
+  <!-- 3-TIER EVALUATION WORKFLOW PANEL (Theo phân cấp Quy chế 444) -->
+  <div class="max-w-7xl w-full mx-auto px-3 sm:px-5 pt-3 no-print">
+    <div id="workflow-tier-panel" class="bg-white rounded-2xl border border-slate-200 p-3.5 card-shadow"></div>
   </div>
 
   <!-- MAIN CONTENT AREA -->
@@ -272,10 +281,7 @@
               <input id="chk-htxs25" type="checkbox" class="rounded text-orange-600" />
               Trần HTXS 25% (Trường HTXS)
             </label>
-            <label id="lbl-import-asg" class="hidden px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer">
-              📥 Tải file Phân công Quý
-              <input id="input-import-asg" type="file" accept=".xlsx,.xls,.csv" class="hidden" />
-            </label>
+
             <button id="btn-add-staff-year" type="button" class="hidden px-3 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold">+ Bổ sung VC năm nay</button>
           </div>
         </div>
@@ -769,7 +775,13 @@
           note: "",
           files: []
         }));
-        rec[q] = { partA, partB, submitted: false, reviewedBy: "", reviewNote: "" };
+        rec[q] = {
+          partA, partB,
+          stage: "SELF", // SELF -> DEPT_REVIEWED -> APPROVED
+          selfScore: null, selfAt: "",
+          deptScore: null, deptNote: "", deptBy: "", deptAt: "",
+          adminScore: null, adminNote: "", adminBy: "", adminAt: ""
+        };
       }
     });
     return rec;
@@ -1045,6 +1057,7 @@
     document.getElementById("tab-btn-summary").classList.toggle("hidden", !canSeeOthers);
     document.getElementById("target-selector-wrap").classList.toggle("hidden", !canSeeOthers);
     document.getElementById("btn-reset-pw-mgr").classList.toggle("hidden", u.role !== "ADMIN" && u.role !== "BGH");
+    document.getElementById("lbl-top-import-asg").classList.toggle("hidden", u.role !== "ADMIN" && u.role !== "BGH" && u.role !== "DEPT");
 
     const dot = document.getElementById("pw-req-dot");
     if (state.pwResetRequests.length > 0) {
@@ -1216,10 +1229,120 @@
     document.getElementById("kpi-q-note").textContent = `${state.activeQuarter} • ${state.activeYear}`;
     document.getElementById("kpi-score-year").textContent = yrTotal.toFixed(2);
     document.getElementById("kpi-rank-year").textContent = yrTotal > 0 ? cls.label : "Chưa có điểm";
+    renderWorkflowTierPanel();
+  }
+
+
+  function renderWorkflowTierPanel() {
+    const panel = document.getElementById("workflow-tier-panel");
+    if (!panel) return;
+    const u = currentUser();
+    const tEmail = getActiveTargetEmail();
+    const yd = state.yearData[state.activeYear];
+    const target = (yd && yd.staff.find(s => s.email === tEmail)) || state.accounts[tEmail] || {};
+    const qRec = ensureRecord(tEmail, state.activeYear)[state.activeQuarter];
+    const liveTotal = Math.round((calcPartAScore(qRec) + calcPartBScore(qRec)) * 100) / 100;
+
+    const isSelfOwner = u && u.email === tEmail;
+    const isDeptEvaluator = u && u.role === "DEPT" && target.dept === u.dept;
+    const isBghOrAdmin = u && (u.role === "ADMIN" || (u.role === "BGH" && target.is_dept_leader));
+
+    const stage = qRec.stage || "SELF";
+    const s1Done = stage !== "SELF" || qRec.selfScore !== null;
+    const s2Done = stage === "DEPT_REVIEWED" || stage === "APPROVED";
+    const s3Done = stage === "APPROVED";
+
+    panel.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+        <span class="text-xs font-extrabold text-blue-900 uppercase tracking-wide">Quy trình đánh giá 3 cấp – ${state.activeQuarter} (${state.activeYear})</span>
+        <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${s3Done ? "bg-emerald-100 text-emerald-800" : s2Done ? "bg-blue-100 text-blue-800" : "bg-orange-100 text-orange-800"}">
+          ${s3Done ? "✓ Đã phê duyệt chính thức" : s2Done ? "Đã qua Tổ trưởng – Chờ BGH/Hiệu trưởng" : "Đang tự đánh giá"}
+        </span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <!-- CẤP 1: TỰ ĐÁNH GIÁ -->
+        <div class="p-3 rounded-xl border ${s1Done ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-slate-50"} space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-blue-900">1. Viên chức tự đánh giá</span>
+            <span class="font-extrabold text-blue-700">${qRec.selfScore !== null && qRec.selfScore !== undefined ? Number(qRec.selfScore).toFixed(2) + "đ" : liveTotal.toFixed(2) + "đ"}</span>
+          </div>
+          <p class="text-[11px] text-slate-600">${qRec.selfAt ? "Đã gửi: " + escapeHtml(qRec.selfAt) : "Chưa chốt gửi tổ trưởng"}</p>
+          ${isSelfOwner ? `<button id="btn-wf-self" type="button" class="w-full mt-1 py-1.5 rounded-lg bg-blue-700 hover:bg-blue-800 text-white font-bold text-[11px]">Chốt & Gửi Tổ trưởng</button>` : ""}
+        </div>
+
+        <!-- CẤP 2: TỔ TRƯỞNG ĐÁNH GIÁ -->
+        <div class="p-3 rounded-xl border ${s2Done ? "border-orange-300 bg-orange-50/50" : "border-slate-200 bg-slate-50"} space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-orange-900">2. Đánh giá của Tổ trưởng</span>
+            <span class="font-extrabold text-orange-700">${qRec.deptScore !== null && qRec.deptScore !== undefined ? Number(qRec.deptScore).toFixed(2) + "đ" : "Chưa chấm"}</span>
+          </div>
+          <p class="text-[11px] text-slate-600 truncate">${qRec.deptBy ? "Tổ trưởng: " + escapeHtml(qRec.deptBy) : "Chờ Tổ trưởng đối chiếu minh chứng"}${qRec.deptNote ? " — " + escapeHtml(qRec.deptNote) : ""}</p>
+          ${isDeptEvaluator ? `
+            <div class="flex gap-1.5 pt-0.5">
+              <input id="inp-wf-dept-note" type="text" value="${escapeHtml(qRec.deptNote || "")}" placeholder="Nhận xét của Tổ trưởng..." class="flex-1 px-2 py-1 rounded-lg border border-orange-300 bg-white text-[11px]" />
+              <button id="btn-wf-dept" type="button" class="px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-bold text-[11px] whitespace-nowrap">Xác nhận Tổ</button>
+            </div>
+          ` : ""}
+        </div>
+
+        <!-- CẤP 3: HIỆU TRƯỞNG / PHÓ HIỆU TRƯỞNG -->
+        <div class="p-3 rounded-xl border ${s3Done ? "border-emerald-300 bg-emerald-50/50" : "border-slate-200 bg-slate-50"} space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-emerald-900">3. BGH / Hiệu trưởng phê duyệt</span>
+            <span class="font-extrabold text-emerald-700">${qRec.adminScore !== null && qRec.adminScore !== undefined ? Number(qRec.adminScore).toFixed(2) + "đ" : "Chưa duyệt"}</span>
+          </div>
+          <p class="text-[11px] text-slate-600 truncate">${qRec.adminBy ? "Phê duyệt: " + escapeHtml(qRec.adminBy) : "Chờ BGH thẩm định & Hiệu trưởng duyệt"}${qRec.adminNote ? " — " + escapeHtml(qRec.adminNote) : ""}</p>
+          ${isBghOrAdmin ? `
+            <div class="flex gap-1.5 pt-0.5">
+              <input id="inp-wf-admin-note" type="text" value="${escapeHtml(qRec.adminNote || "")}" placeholder="Ý kiến BGH / Hiệu trưởng..." class="flex-1 px-2 py-1 rounded-lg border border-emerald-300 bg-white text-[11px]" />
+              <button id="btn-wf-admin" type="button" class="px-2.5 py-1 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-[11px] whitespace-nowrap">Phê duyệt</button>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+
+    const btnSelf = document.getElementById("btn-wf-self");
+    if (btnSelf) btnSelf.addEventListener("click", () => {
+      qRec.selfScore = liveTotal;
+      qRec.selfAt = new Date().toLocaleString("vi-VN");
+      if (qRec.stage === "APPROVED") qRec.stage = "SELF";
+      persistAll(true);
+      syncSaveUserToCloud(tEmail);
+      renderWorkflowTierPanel();
+      toast(`Đã chốt tự đánh giá ${state.activeQuarter} (${liveTotal.toFixed(2)}đ) và gửi Tổ trưởng!`, "success");
+    });
+
+    const btnDept = document.getElementById("btn-wf-dept");
+    if (btnDept) btnDept.addEventListener("click", () => {
+      qRec.deptScore = liveTotal;
+      qRec.deptNote = document.getElementById("inp-wf-dept-note").value.trim();
+      qRec.deptBy = u.name;
+      qRec.deptAt = new Date().toLocaleString("vi-VN");
+      qRec.stage = "DEPT_REVIEWED";
+      persistAll(true);
+      syncSaveUserToCloud(tEmail);
+      renderWorkflowTierPanel();
+      toast(`Tổ trưởng đã xác nhận điểm (${liveTotal.toFixed(2)}đ) và chuyển BGH!`, "success");
+    });
+
+    const btnAdmin = document.getElementById("btn-wf-admin");
+    if (btnAdmin) btnAdmin.addEventListener("click", () => {
+      qRec.adminScore = liveTotal;
+      qRec.adminNote = document.getElementById("inp-wf-admin-note").value.trim();
+      qRec.adminBy = u.name;
+      qRec.adminAt = new Date().toLocaleString("vi-VN");
+      qRec.stage = "APPROVED";
+      persistAll(true);
+      syncSaveUserToCloud(tEmail);
+      renderWorkflowTierPanel();
+      toast(`Đã phê duyệt chính thức kết quả ${state.activeQuarter} (${liveTotal.toFixed(2)}đ)!`, "success");
+    });
   }
 
   function renderAllTabs() {
     updateScoreStrip();
+    renderWorkflowTierPanel();
     renderPartA();
     renderPartB();
     renderHistory();
@@ -1402,15 +1525,11 @@
           </p>
           <p class="text-xs text-slate-600"><b>Nhiệm vụ cụ thể (T1 / TC1):</b> ${escapeHtml(asg.nhiemVu || "Chưa cập nhật")}</p>
         </div>
-        <div class="flex flex-wrap gap-2">
-          ${editable ? `<button id="btn-edit-assignment-partb" type="button" class="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-sm whitespace-nowrap">Cập nhật phân công ${state.activeQuarter}</button>` : ""}
-          ${(currentUser() && currentUser().role !== "SELF") ? `<label class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm cursor-pointer whitespace-nowrap">📥 Tải file Phân công<input id="input-import-asg-partb" type="file" accept=".xlsx,.xls,.csv" class="hidden" /></label>` : ""}
-        </div>
+        ${(tEmail === authEmail) ? `<button id="btn-edit-assignment-partb" type="button" class="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold shadow-sm whitespace-nowrap">Cập nhật phân công ${state.activeQuarter}</button>` : ""}
       `;
       const btnAsg = document.getElementById("btn-edit-assignment-partb");
       if (btnAsg) btnAsg.addEventListener("click", () => openAssignmentModal(tEmail));
-      const inpAsgB = document.getElementById("input-import-asg-partb");
-      if (inpAsgB) inpAsgB.addEventListener("change", (e) => handleAssignmentFileUpload(e.target.files[0]));
+
     }
 
     // Axis summary cards
@@ -1697,7 +1816,7 @@
     // Admin controls
     document.getElementById("htxs25-wrap").classList.toggle("hidden", u.role !== "ADMIN");
     document.getElementById("btn-add-staff-year").classList.toggle("hidden", u.role !== "ADMIN" && u.role !== "DEPT");
-    document.getElementById("lbl-import-asg").classList.toggle("hidden", u.role !== "ADMIN" && u.role !== "BGH" && u.role !== "DEPT");
+
     document.getElementById("chk-htxs25").checked = !!yd.htxs25;
 
     // Quota cards across 3 groups
@@ -1746,7 +1865,7 @@
           <td class="p-2.5">${ann > 0 ? `<span class="px-2 py-0.5 rounded-full border text-[11px] font-bold ${cls.badge}">${cls.short}</span>` : "—"}</td>
           <td class="p-2.5 text-right whitespace-nowrap space-x-1">
             <button type="button" data-open-staff="${s.email}" class="px-2.5 py-1 rounded-lg ${canEval ? "bg-blue-700 text-white" : "bg-slate-200 text-slate-700"} font-semibold text-[11px]">${canEval ? "Chấm / Sửa" : "Xem"}</button>
-            ${canEval ? `<button type="button" data-asg-staff="${s.email}" class="px-2 py-1 rounded-lg bg-orange-50 text-orange-800 border border-orange-200 hover:bg-orange-100 font-semibold text-[11px]">Phân công</button>` : ""}
+            
             ${u.role === "ADMIN" && s.email !== u.email ? `<button type="button" data-remove-staff="${s.email}" class="px-2 py-1 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 font-semibold text-[11px]">Xóa tên</button>` : ""}
           </td>
         </tr>
@@ -1768,9 +1887,7 @@
     }
 
     // Bind table actions
-    tbody.querySelectorAll("[data-asg-staff]").forEach(b => {
-      b.addEventListener("click", () => openAssignmentModal(b.dataset.asgStaff));
-    });
+
     tbody.querySelectorAll("[data-open-staff]").forEach(b => {
       b.addEventListener("click", () => {
         state.targetEmail = b.dataset.openStaff;
@@ -2119,7 +2236,8 @@
             return `<tr><td>${t.truc}</td><td>${escapeHtml(t.ma)}</td><td>${escapeHtml(t.chi_tiet)}</td><td style="text-align:center;">${t.diem}</td><td style="text-align:center;">${t.sl}/${t.cl}/${t.td}%</td><td style="text-align:center;">${res.pts.toFixed(2)}</td><td>${escapeHtml(t.note || "")}${fNames ? " [" + escapeHtml(fNames) + "]" : ""}</td></tr>`;
           }).join("")}
         </table>
-        <p style="margin-top:12px;"><b>Điểm năm học ${state.activeYear}:</b> ${annScore.toFixed(2)} điểm — <b>Xếp loại:</b> ${cls.label}</p>
+        <p style="margin-top:12px;"><b>Kết quả theo phân cấp (${state.activeQuarter}):</b> Tự đánh giá: <b>${qRec.selfScore !== null && qRec.selfScore !== undefined ? Number(qRec.selfScore).toFixed(2) : "—"}</b> | Tổ trưởng: <b>${qRec.deptScore !== null && qRec.deptScore !== undefined ? Number(qRec.deptScore).toFixed(2) : "—"}</b> (${escapeHtml(qRec.deptNote || "—")}) | BGH/Hiệu trưởng: <b>${qRec.adminScore !== null && qRec.adminScore !== undefined ? Number(qRec.adminScore).toFixed(2) : "—"}</b> (${escapeHtml(qRec.adminNote || "—")})</p>
+        <p style="margin-top:6px;"><b>Điểm năm học ${state.activeYear}:</b> ${annScore.toFixed(2)} điểm — <b>Xếp loại:</b> ${cls.label}</p>
       </div>
     `;
   }
@@ -2354,7 +2472,7 @@
     reader.readAsArrayBuffer(file);
   }
 
-  document.getElementById("input-import-asg").addEventListener("change", (e) => { handleAssignmentFileUpload(e.target.files[0]); e.target.value = ""; });
+  document.getElementById("input-import-asg-top").addEventListener("change", (e) => { handleAssignmentFileUpload(e.target.files[0]); e.target.value = ""; });
 
   // ====== INIT ======
   window.addEventListener("beforeunload", () => persistAll(true));
