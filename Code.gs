@@ -59,6 +59,13 @@ function doPost(e) {
           db.yearData[y].records[body.email] = body.records[y];
         });
       }
+      if (body.assignments) {
+        Object.keys(body.assignments).forEach(function(y) {
+          if (!db.yearData[y]) db.yearData[y] = { year: y, isTransition: y === "2026-2027", htxs25: false, staff: [], assignments: {}, records: {} };
+          if (!db.yearData[y].assignments) db.yearData[y].assignments = {};
+          db.yearData[y].assignments[body.email] = body.assignments[y];
+        });
+      }
       writeCloudDb(root, db);
       return jsonOut({ ok: true });
     }
