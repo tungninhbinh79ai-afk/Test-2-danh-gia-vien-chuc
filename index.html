@@ -2625,27 +2625,42 @@
   }
 
   function detectColumnsInRows(rows) {
+    let best = null;
+    let bestScore = -1;
+    const isShort = c => c && c.length <= 45;
     for (let r = 0; r < Math.min(25, rows.length); r++) {
       const row = (rows[r] || []).map(c => normMatchStr(c));
-      const cName = row.findIndex(c => c.includes("họ và tên") || c.includes("họ tên") || c === "tên" || c.includes("viên chức") || c.includes("cán bộ"));
-      const cTask = row.findIndex(c => c.includes("nhiệm vụ") || c.includes("phân công") || c.includes("công việc") || c.includes("công tác") || c.includes("nội dung"));
-      const cMon = row.findIndex(c => c.includes("môn") || c.includes("chuyên môn"));
-      const cRole = row.findIndex(c => c.includes("chức danh") || c.includes("chức vụ") || c.includes("vị trí"));
-      const cLop = row.findIndex(c => c === "lớp" || c.includes("lớp dạy") || c.includes("lớp giảng"));
-      if (cName !== -1 && (cTask !== -1 || cMon !== -1 || cLop !== -1 || cRole !== -1)) {
-        return {
-          hdrIdx: r,
-          colName: cName,
-          colEmail: row.findIndex(c => c.includes("email") || c.includes("gmail")),
-          colMon: cMon,
-          colRole: cRole,
-          colTask: cTask,
-          colLop: cLop,
-          colGvcn: row.findIndex(c => c.includes("chủ nhiệm") || c.includes("gvcn"))
-        };
+      const nonEmpty = row.filter(Boolean).length;
+      if (nonEmpty < 2) continue;
+
+      let cName = row.findIndex(c => isShort(c) && (c === "họ và tên" || c === "họ tên" || c === "họ & tên" || c === "tên"));
+      if (cName === -1) cName = row.findIndex(c => isShort(c) && (c.includes("họ và tên") || c.includes("họ tên") || c.includes("viên chức") || c.includes("cán bộ")));
+      if (cName === -1) continue;
+
+      const cTask = row.findIndex((c, i) => i !== cName && isShort(c) && (c.includes("nhiệm vụ") || c.includes("phân công") || c.includes("công việc") || c.includes("công tác") || c.includes("nội dung")));
+      const cMon = row.findIndex((c, i) => i !== cName && isShort(c) && (c.includes("môn") || c.includes("chuyên môn")));
+      const cRole = row.findIndex((c, i) => i !== cName && isShort(c) && (c.includes("chức danh") || c.includes("chức vụ") || c.includes("vị trí")));
+      const cLop = row.findIndex((c, i) => i !== cName && isShort(c) && (c === "lớp" || c.includes("lớp dạy") || c.includes("lớp giảng")));
+      const cEmail = row.findIndex((c, i) => i !== cName && isShort(c) && (c.includes("email") || c.includes("gmail")));
+      const cGvcn = row.findIndex((c, i) => i !== cName && isShort(c) && (c.includes("chủ nhiệm") || c.includes("gvcn")));
+
+      if (cTask !== -1 || cMon !== -1 || cLop !== -1 || cRole !== -1) {
+        let score = 0;
+        if (row[cName] === "họ và tên" || row[cName] === "họ tên") score += 4;
+        else score += 2;
+        if (cTask !== -1) score += 3;
+        if (cMon !== -1) score += 2;
+        if (cRole !== -1) score += 2;
+        if (cLop !== -1) score += 1;
+        if (cEmail !== -1) score += 1;
+        if (cGvcn !== -1) score += 1;
+        if (score > bestScore) {
+          bestScore = score;
+          best = { hdrIdx: r, colName: cName, colEmail: cEmail, colMon: cMon, colRole: cRole, colTask: cTask, colLop: cLop, colGvcn: cGvcn };
+        }
       }
     }
-    return null;
+    return best;
   }
 
   function mergeAssignmentData(existing, incoming, fileName) {
@@ -2716,7 +2731,7 @@
 
     const u = currentUser();
     const yd = state.yearData[state.activeYear];
-    const allowedStaff = u.role === "DEPT" ? yd.staff.filter(s => s.dept === u.dept) : yd.staff;
+    const allowedStaff = u.role === "DEPT" ? yd.staff.filter(s => normMatchStr(s.dept) === normMatchStr(u.dept)) : yd.staff;
     const byName = new Map();
     const byEmail = new Map();
     allowedStaff.forEach(s => {
